@@ -1,8 +1,8 @@
 """
-Ndebele Art Studio — générateur d'images par IA (Stable Diffusion 1.5 + LoRA).
+Ndebele Studio — générateur d'images par IA (Stable Diffusion 1.5 + LoRA).
 
 Lancement :  streamlit run app.py
-Le thème (couleurs, widgets) est défini dans .streamlit/config.toml.
+Le thème (couleurs, widgets natifs) est défini dans .streamlit/config.toml.
 """
 
 import os
@@ -18,99 +18,158 @@ from diffusers import StableDiffusionPipeline, DPMSolverMultistepScheduler
 # -----------------------------------------------------------------------------
 MODEL_ID = "stable-diffusion-v1-5/stable-diffusion-v1-5"
 LORA_PATH = "./lora-ndebele-sd15"
-TRIGGER = "sks ndebele"  # token déclencheur appris pendant le fine-tuning
+TRIGGER = "sks ndebele"
 
 ASPECTS = {
-    "Carré · 512×512": (512, 512),
-    "Portrait · 512×768": (512, 768),
-    "Paysage · 768×512": (768, 512),
+    "Carré · 512 × 512": (512, 512),
+    "Portrait · 512 × 768": (512, 768),
+    "Paysage · 768 × 512": (768, 512),
 }
 
 EXAMPLE_PROMPTS = [
-    "a peaceful village at sunset, vibrant geometric wall patterns",
-    "a majestic lion, bold symmetric shapes and bright colors",
-    "an elephant beside acacia trees, clean geometric lines",
-    "a modern city skyline reimagined with tribal patterns",
+    "a peaceful village at sunset, geometric wall patterns",
+    "a majestic lion, bold symmetric shapes",
+    "an elephant beside acacia trees, clean lines",
+    "a modern city skyline with tribal patterns",
 ]
 
+# Emblème décoratif (style Ndebele) réutilisé comme état vide de l'aperçu.
+ART_SVG = """
+<svg viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;display:block">
+  <rect width="400" height="400" fill="#FBFBF9"/>
+  <rect x="10" y="10" width="380" height="380" fill="none" stroke="#111827" stroke-width="6"/>
+  <g stroke="#111827" stroke-width="4" stroke-linejoin="round">
+    <polygon points="30,40 120,40 75,95" fill="#E8543F"/>
+    <polygon points="120,40 210,40 165,95" fill="#F2B705"/>
+    <polygon points="210,40 300,40 255,95" fill="#2D6CDF"/>
+    <polygon points="300,40 370,40 335,95" fill="#2F9E68"/>
+  </g>
+  <g stroke="#111827" stroke-width="4" stroke-linejoin="round">
+    <polygon points="30,360 120,360 75,305" fill="#2F9E68"/>
+    <polygon points="120,360 210,360 165,305" fill="#2D6CDF"/>
+    <polygon points="210,360 300,360 255,305" fill="#F2B705"/>
+    <polygon points="300,360 370,360 335,305" fill="#E8543F"/>
+  </g>
+  <g stroke="#111827" stroke-width="4" stroke-linejoin="round">
+    <polygon points="200,120 285,200 200,280 115,200" fill="#E8543F"/>
+    <polygon points="200,145 258,200 200,255 142,200" fill="#F2B705"/>
+    <polygon points="200,168 232,200 200,232 168,200" fill="#2D6CDF"/>
+  </g>
+  <g stroke="#111827" stroke-width="4">
+    <rect x="30" y="140" width="40" height="40" fill="#2D6CDF"/>
+    <rect x="330" y="140" width="40" height="40" fill="#E8543F"/>
+    <rect x="30" y="220" width="40" height="40" fill="#F2B705"/>
+    <rect x="330" y="220" width="40" height="40" fill="#2F9E68"/>
+  </g>
+</svg>
+"""
+
 st.set_page_config(
-    page_title="Ndebele Art Studio",
-    page_icon="",
+    page_title="Ndebele Studio",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 # -----------------------------------------------------------------------------
-# Style (CSS)
+# Style (CSS) — thème clair, sobre, professionnel
 # -----------------------------------------------------------------------------
 CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-html, body, [class*="css"], .stApp, .stMarkdown, textarea, input, button {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+html, body, [class*="css"], .stApp, .stMarkdown, textarea, input, button, select {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
-.stApp {
-    background:
-      radial-gradient(1200px 500px at 15% -10%, rgba(232,84,63,.10), transparent 60%),
-      radial-gradient(1000px 500px at 100% 0%, rgba(51,161,253,.10), transparent 55%),
-      #0E1117;
-}
-/* Masquer le chrome Streamlit pour un rendu application */
-#MainMenu, footer, header {visibility: hidden;}
-.block-container {padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1180px;}
+.stApp { background: #F6F7F9; color: #0F172A; }
+#MainMenu, footer, header { visibility: hidden; }
+.block-container { padding: 1.1rem 2.5rem 3rem 2.5rem; max-width: 100%; }
 
-/* En-tête */
-.hero {margin: 0 0 1.2rem 0;}
-.hero .bar {
-    height: 6px; width: 100%; border-radius: 999px; margin-bottom: 1.1rem;
-    background: linear-gradient(90deg,#E8543F,#F2B705,#33A1FD,#3DDC84,#E8543F);
-    background-size: 200% 100%;
+/* ---- Barre de navigation ---- */
+.nav {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0.5rem 0 1rem 0; border-bottom: 1px solid #E6E8EC; margin-bottom: 1.6rem;
 }
-.hero h1 {
-    font-family: 'Poppins', sans-serif; font-weight: 800; font-size: 2.35rem;
-    letter-spacing:-.5px; margin: 0; color: #F3F4F8;
+.brand { display: flex; align-items: center; gap: 0.6rem; }
+.brand .logo {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: linear-gradient(135deg, #E8543F, #F2B705);
+    box-shadow: 0 2px 6px rgba(232,84,63,0.30);
 }
-.hero h1 span {
-    background: linear-gradient(90deg,#F2B705,#E8543F);
-    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-}
-.hero p {color:#98A0B3; font-size:1.02rem; margin:.35rem 0 0 0;}
+.brand .name { font-weight: 700; font-size: 1.02rem; color: #0F172A; letter-spacing: -0.01em; }
+.nav .right { color: #667085; font-size: 0.85rem; font-weight: 500; }
 
-/* Badges */
-.badge {display:inline-flex; align-items:center; gap:.4rem; padding:.28rem .7rem;
-    border-radius:999px; font-size:.82rem; font-weight:600; border:1px solid rgba(255,255,255,.10);}
-.badge.gpu {background:rgba(61,220,132,.12); color:#5EE3A0;}
-.badge.cpu {background:rgba(242,183,5,.12); color:#F2B705;}
+/* ---- En-tête ---- */
+.headrow { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: 1.4rem; }
+.title { font-weight: 700; font-size: 1.85rem; letter-spacing: -0.02em; margin: 0; color: #0F172A; }
+.subtitle { color: #667085; font-size: 1rem; margin: 0.35rem 0 0 0; max-width: 560px; }
 
-/* Boutons */
-.stButton > button {
-    border-radius: 12px; font-weight: 600; border: 1px solid rgba(255,255,255,.10);
-    transition: transform .05s ease, border-color .2s ease, background .2s ease;
+/* ---- Badge d'état ---- */
+.badge {
+    display: inline-flex; align-items: center; gap: 0.45rem; white-space: nowrap;
+    padding: 0.34rem 0.7rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
+    color: #344054; background: #FFFFFF; border: 1px solid #E6E8EC;
 }
-.stButton > button:hover {border-color: rgba(232,84,63,.6); transform: translateY(-1px);}
+.badge .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.badge.gpu .dot { background: #12B76A; }
+.badge.cpu .dot { background: #F2B705; }
+
+/* ---- Libellés de section ---- */
+.label {
+    font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+    color: #667085; margin: 0.1rem 0 0.7rem 0;
+}
+
+/* ---- Cartes ---- */
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: #FFFFFF; border: 1px solid #E6E8EC; border-radius: 16px;
+    box-shadow: 0 1px 3px rgba(16,24,40,0.06), 0 1px 2px rgba(16,24,40,0.04);
+    padding: 1.5rem 1.7rem;
+}
+[data-testid="stVerticalBlockBorderWrapper"] > div:first-child { padding: 0 !important; }
+
+/* ---- Boutons ---- */
+.stButton > button, .stDownloadButton > button {
+    border-radius: 10px; font-weight: 600; padding: 0.5rem 1rem;
+    background: #FFFFFF; color: #111827; border: 1px solid #D9DCE3;
+    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+    background: #F6F7F9; border-color: #CBD0D9;
+}
 .stButton > button[kind="primary"] {
-    background: linear-gradient(90deg,#E8543F,#F2B705); color:#141414; border:0;
-    box-shadow: 0 8px 24px rgba(232,84,63,.25);
+    background: #111827; color: #FFFFFF; border: 0; font-weight: 600;
+    box-shadow: 0 1px 2px rgba(16,24,40,0.18);
 }
-.stButton > button[kind="primary"]:hover {filter: brightness(1.05);}
+.stButton > button[kind="primary"]:hover { background: #1F2937; }
 
-/* Champs de saisie */
+/* ---- Champs de saisie ---- */
 .stTextArea textarea, .stTextInput input {
-    background:#1E222E !important; color:#E7E9F0 !important;
-    border:1px solid rgba(255,255,255,.10) !important; border-radius:12px !important;
+    background: #FFFFFF !important; color: #0F172A !important;
+    border: 1px solid #D9DCE3 !important; border-radius: 10px !important;
 }
+.stTextArea textarea:focus, .stTextInput input:focus {
+    border-color: #E8543F !important; box-shadow: 0 0 0 3px rgba(232,84,63,0.12) !important;
+}
+.stTextArea textarea::placeholder { color: #98A2B3 !important; }
 
-/* Petites étiquettes de section dans la sidebar */
-.side-h {font-family:'Poppins',sans-serif; font-weight:700; font-size:.95rem;
-    color:#E7E9F0; margin:.2rem 0 .5rem 0;}
-.note {font-size:.82rem; color:#98A0B3; line-height:1.45;}
+/* ---- Expander (options avancées) ---- */
+[data-testid="stExpander"] { border: 1px solid #E6E8EC !important; border-radius: 12px !important; background: #FFFFFF; }
+[data-testid="stExpander"] summary { color: #344054; font-weight: 600; }
 
-/* Pied de page */
-.footer {margin-top:2rem; padding-top:1rem; border-top:1px solid rgba(255,255,255,.08);
-    color:#7F8699; font-size:.82rem; display:flex; justify-content:space-between; flex-wrap:wrap; gap:.5rem;}
-.footer b {color:#B7BDD0;}
-.meta {font-size:.8rem; color:#98A0B3;}
+/* ---- Légendes & textes secondaires ---- */
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p { color: #667085 !important; }
+.note { font-size: 0.86rem; color: #667085; line-height: 1.5; text-align: center; }
+.note code { color: #B23A24; background: #FCEDE9; padding: 0.05rem 0.35rem; border-radius: 5px; }
+.meta { font-size: 0.8rem; color: #667085; margin: 0.6rem 0 0.2rem 0; }
+.canvas-empty { padding: 0.5rem 1rem 0.2rem 1rem; }
+.canvas-empty .frame { max-width: 340px; margin: 0.2rem auto 0.6rem auto; }
+
+/* ---- Pied de page ---- */
+.footer {
+    margin-top: 2.4rem; padding-top: 1.1rem; border-top: 1px solid #E6E8EC; color: #667085;
+    font-size: 0.82rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+}
+.footer b { color: #344054; font-weight: 600; }
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -122,14 +181,12 @@ st.markdown(CSS, unsafe_allow_html=True)
 def load_pipeline():
     if not os.path.isdir(LORA_PATH):
         return None, None, f"Dossier LoRA introuvable : {LORA_PATH}"
-
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.float16 if device == "cuda" else torch.float32
     try:
         pipe = StableDiffusionPipeline.from_pretrained(
             MODEL_ID, torch_dtype=dtype, safety_checker=None
         )
-        # Échantillonneur rapide et de bonne qualité à faible nombre de pas.
         pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config)
         pipe = pipe.to(device)
         pipe.load_lora_weights(LORA_PATH)
@@ -155,14 +212,13 @@ def use_example(text: str):
 
 
 # -----------------------------------------------------------------------------
-# En-tête
+# Navigation
 # -----------------------------------------------------------------------------
 st.markdown(
     """
-    <div class="hero">
-      <div class="bar"></div>
-      <h1>Ndebele Art <span>Studio</span></h1>
-      <p>Générez des œuvres inspirées de l'art mural Ndebele à partir d'une simple description.</p>
+    <div class="nav">
+      <div class="brand"><div class="logo"></div><div class="name">Ndebele Studio</div></div>
+      <div class="right">Générateur d'art par IA</div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -175,72 +231,68 @@ if load_err:
     st.error(f"Impossible de charger le modèle : {load_err}")
     st.stop()
 
-badge = ('<span class="badge gpu">● GPU actif</span>' if device == "cuda"
-         else '<span class="badge cpu">● Mode CPU (génération lente)</span>')
-st.markdown(badge, unsafe_allow_html=True)
+badge = ('<span class="badge gpu"><span class="dot"></span>GPU actif</span>' if device == "cuda"
+         else '<span class="badge cpu"><span class="dot"></span>Mode CPU — génération lente</span>')
+
+st.markdown(
+    f"""
+    <div class="headrow">
+      <div>
+        <h1 class="title">Créez des œuvres dans le style Ndebele</h1>
+        <p class="subtitle">Décrivez une scène ; le modèle la réinterprète dans l'esthétique
+        géométrique de l'art mural Ndebele.</p>
+      </div>
+      <div>{badge}</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 # -----------------------------------------------------------------------------
-# Barre latérale — paramètres
+# Disposition principale : composition (gauche) + aperçu (droite)
 # -----------------------------------------------------------------------------
-with st.sidebar:
-    st.markdown('<div class="side-h">⚙️ Paramètres de génération</div>', unsafe_allow_html=True)
-
-    aspect = st.selectbox("Format", list(ASPECTS.keys()), index=0)
-    lora_scale = st.slider(
-        "Force du style Ndebele", 0.0, 1.5, 0.75, 0.05,
-        help="0 = modèle de base, 1 = style à 100 %. Un réglage entre 0,6 et 0,9 rend souvent le mieux.",
-    )
-    num_steps = st.slider("Nombre d'étapes", 15, 50, 30, 1,
-                          help="Plus d'étapes = plus de détails, mais plus lent.")
-    guidance_scale = st.slider("Fidélité au prompt (CFG)", 1.0, 15.0, 7.5, 0.5)
-
-    st.markdown('<div class="side-h" style="margin-top:1rem;">🎲 Reproductibilité</div>', unsafe_allow_html=True)
-    use_random_seed = st.checkbox("Graine aléatoire", value=True)
-    if use_random_seed:
-        seed = int(torch.randint(0, 1_000_000, (1,)).item())
-        st.caption(f"Graine tirée : `{seed}` (change à chaque génération)")
-    else:
-        seed = int(st.number_input("Graine fixe", value=42, step=1))
-
-    auto_token = st.checkbox("Ajouter le style Ndebele automatiquement", value=True,
-                             help=f"Ajoute « in {TRIGGER} art style » si absent du prompt.")
-
-    st.divider()
-    st.markdown('<div class="side-h">ℹ️ À propos</div>', unsafe_allow_html=True)
-    st.markdown(
-        f'<p class="note">Modèle Stable Diffusion 1.5 spécialisé par fine-tuning LoRA sur '
-        f'des motifs d\'art Ndebele. Token de style : <code>{TRIGGER}</code>.</p>'
-        '<p class="note">⚠️ Les images sont <b>générées par IA</b> : ce ne sont pas des œuvres '
-        'd\'artisans. L\'art Ndebele porte des significations culturelles ; à utiliser avec respect.</p>',
-        unsafe_allow_html=True,
-    )
-
-# -----------------------------------------------------------------------------
-# Zone de composition
-# -----------------------------------------------------------------------------
-left, right = st.columns([1.05, 1], gap="large")
+left, right = st.columns([1, 1.15], gap="large")
 
 with left:
     with st.container(border=True):
-        st.markdown('<div class="side-h">📝 Décrivez votre scène</div>', unsafe_allow_html=True)
-
-        st.caption("Exemples — cliquez pour remplir le champ :")
+        st.markdown('<div class="label">Prompt</div>', unsafe_allow_html=True)
+        st.caption("Exemples — cliquez pour remplir le champ")
         ex_cols = st.columns(2)
         for i, ex in enumerate(EXAMPLE_PROMPTS):
-            label = ex if len(ex) < 42 else ex[:39] + "…"
-            ex_cols[i % 2].button(label, key=f"ex_{i}", on_click=use_example,
+            lbl = ex if len(ex) < 34 else ex[:31] + "…"
+            ex_cols[i % 2].button(lbl, key=f"ex_{i}", on_click=use_example,
                                   args=(ex,), use_container_width=True)
 
-        st.text_area("Prompt", key="prompt", height=120, label_visibility="collapsed")
-        generate = st.button("✨ Générer l'image", type="primary", use_container_width=True)
+        st.text_area("Prompt", key="prompt", height=110, label_visibility="collapsed",
+                     placeholder="Décrivez votre scène…")
+
+        st.markdown('<div class="label" style="margin-top:0.9rem;">Réglages</div>',
+                    unsafe_allow_html=True)
+        aspect = st.selectbox("Format", list(ASPECTS.keys()), index=0)
+        lora_scale = st.slider("Force du style", 0.0, 1.5, 0.75, 0.05,
+                               help="0 = modèle de base, 1 = style à 100 %. 0,6–0,9 rend souvent le mieux.")
+
+        with st.expander("Options avancées"):
+            num_steps = st.slider("Nombre d'étapes", 15, 50, 30, 1)
+            guidance_scale = st.slider("Fidélité au prompt (CFG)", 1.0, 15.0, 7.5, 0.5)
+            use_random_seed = st.checkbox("Graine aléatoire", value=True)
+            if use_random_seed:
+                seed = int(torch.randint(0, 1_000_000, (1,)).item())
+                st.caption(f"Graine tirée : {seed}")
+            else:
+                seed = int(st.number_input("Graine fixe", value=42, step=1))
+            auto_token = st.checkbox("Ajouter le style Ndebele automatiquement", value=True)
+
+        generate = st.button("Générer l'image", type="primary", use_container_width=True)
 
 with right:
     result_slot = st.container(border=True)
     with result_slot:
-        st.markdown('<div class="side-h">🖼️ Résultat</div>', unsafe_allow_html=True)
+        st.markdown('<div class="label">Aperçu</div>', unsafe_allow_html=True)
         preview = st.empty()
         preview.markdown(
-            '<p class="note">Votre image apparaîtra ici après la génération.</p>',
+            f'<div class="canvas-empty"><div class="frame">{ART_SVG}</div>'
+            '<p class="note">Exemple de style — lancez une génération pour créer la vôtre.</p></div>',
             unsafe_allow_html=True,
         )
 
@@ -252,7 +304,6 @@ if generate:
     if not prompt:
         st.warning("Veuillez saisir une description.")
         st.stop()
-
     if auto_token and TRIGGER not in prompt.lower():
         prompt = f"{prompt}, in {TRIGGER} art style"
 
@@ -275,38 +326,36 @@ if generate:
     image.save(buf, format="PNG")
     png = buf.getvalue()
 
-    st.session_state.history.insert(0, {
-        "png": png, "prompt": prompt, "seed": seed,
-        "meta": f"{width}×{height} · {num_steps} pas · style {lora_scale:.2f} · {elapsed:.1f}s",
-    })
+    st.session_state.history.insert(0, {"png": png, "prompt": prompt, "seed": seed})
     st.session_state.history = st.session_state.history[:12]
 
     with result_slot:
         preview.empty()
         st.image(png, use_container_width=True)
-        st.markdown(f'<p class="meta">{width}×{height} · {num_steps} pas · '
-                    f'style {lora_scale:.2f} · graine {seed} · {elapsed:.1f}s</p>',
-                    unsafe_allow_html=True)
-        st.download_button("📥 Télécharger (PNG)", data=png,
-                           file_name=f"ndebele_{seed}.png", mime="image/png",
-                           use_container_width=True, key=f"dl_main_{seed}")
+        st.markdown(
+            f'<p class="meta">{width}×{height} · {num_steps} pas · '
+            f'style {lora_scale:.2f} · graine {seed} · {elapsed:.1f}s</p>',
+            unsafe_allow_html=True,
+        )
+        st.download_button("Télécharger (PNG)", data=png, file_name=f"ndebele_{seed}.png",
+                           mime="image/png", use_container_width=True, key=f"dl_main_{seed}")
 
 # -----------------------------------------------------------------------------
 # Galerie d'historique (session)
 # -----------------------------------------------------------------------------
 if st.session_state.history:
-    st.markdown('<div class="side-h" style="margin-top:1.6rem;">🕘 Vos générations récentes</div>',
+    st.markdown('<div class="label" style="margin-top:1.8rem;">Générations récentes</div>',
                 unsafe_allow_html=True)
-    top = st.columns([1, 1, 1, 1])
+    cols = st.columns(4)
     for idx, item in enumerate(st.session_state.history[:8]):
-        col = top[idx % 4]
-        with col:
+        with cols[idx % 4]:
             st.image(item["png"], use_container_width=True)
-            short = item["prompt"] if len(item["prompt"]) < 60 else item["prompt"][:57] + "…"
+            short = item["prompt"] if len(item["prompt"]) < 52 else item["prompt"][:49] + "…"
             st.caption(short)
-            st.download_button("📥", data=item["png"], file_name=f"ndebele_{item['seed']}.png",
-                               mime="image/png", key=f"dl_hist_{idx}_{item['seed']}")
-    if st.button("🗑️ Effacer l'historique"):
+            st.download_button("Télécharger", data=item["png"], file_name=f"ndebele_{item['seed']}.png",
+                               mime="image/png", key=f"dl_hist_{idx}_{item['seed']}",
+                               use_container_width=True)
+    if st.button("Effacer l'historique"):
         st.session_state.history = []
         st.rerun()
 
@@ -315,7 +364,7 @@ if st.session_state.history:
 # -----------------------------------------------------------------------------
 st.markdown(
     '<div class="footer">'
-    '<span>Ndebele Art Studio · Projet fine-tuning Stable Diffusion</span>'
+    '<span>Ndebele Studio — projet fine-tuning Stable Diffusion</span>'
     '<span><b>Ousmane Faye</b> · <b>Rokhaya Dieng</b> · <b>Babou Gaye</b></span>'
     '</div>',
     unsafe_allow_html=True,
